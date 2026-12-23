@@ -1,0 +1,6 @@
+# post-install only
+nvidia-open-dkms
+nvidia-utils
+cuda
+ollama-cuda
+sunshine

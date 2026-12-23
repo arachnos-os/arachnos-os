@@ -1,0 +1,4 @@
+Arachnos OS (Relentless) Live VM
+SDDM on VT1. Switch VT2 (Ctrl+Alt+F2) root console.
+Run: /usr/local/bin/arachnos-firstboot-setup.sh
+SSH 127.0.0.1:2222 pubkey only, no root SSH.

@@ -1,0 +1,5 @@
+base-devel
+git
+python
+jq
+htop

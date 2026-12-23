@@ -1,0 +1,6 @@
+NAME="Arachnos OS"
+PRETTY_NAME="Arachnos OS (Relentless)"
+ID=arachnos
+ID_LIKE=arch
+BUILD_ID=rolling
+HOME_URL="https://github.com/arachnos-os/arachnos-os"

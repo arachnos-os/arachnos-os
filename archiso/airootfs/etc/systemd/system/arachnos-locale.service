@@ -1,0 +1,10 @@
+[Unit]
+Description=Arachnos locale generation
+ConditionPathExists=!/var/lib/arachnos/locale.done
+Before=sddm.service display-manager.service multi-user.target getty@tty2.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'locale-gen && install -d -m 755 /var/lib/arachnos && touch /var/lib/arachnos/locale.done'
+[Install]
+WantedBy=multi-user.target

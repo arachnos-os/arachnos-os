@@ -1,0 +1,10 @@
+[Unit]
+Description=Check SDDM health for Arachnos
+
+[Timer]
+OnBootSec=25s
+OnUnitActiveSec=10s
+Unit=arachnos-sddm-watchdog.service
+
+[Install]
+WantedBy=timers.target

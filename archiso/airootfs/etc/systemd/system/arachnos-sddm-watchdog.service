@@ -1,0 +1,7 @@
+[Unit]
+Description=Arachnos SDDM recovery check
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/arachnos-sddm-watchdog.sh

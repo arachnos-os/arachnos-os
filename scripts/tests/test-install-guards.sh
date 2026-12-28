@@ -76,6 +76,14 @@ run_case() {
     set -e
 
     if [[ "$status" -eq "$expected_status" ]]; then
+        if [[ "$name" == "valid bare-metal serial-locked dry-run" ]]; then
+            if [[ "$output" != *"Z9AV60XG"* || "$output" != *"BARE-METAL"* ||
+                "$output" != *"hard-locked"* || "$output" != *"NVMe"* ]]; then
+                printf 'FAIL: %s (bare-metal plan output incomplete)\n' "$name"
+                ((FAIL_COUNT += 1))
+                return
+            fi
+        fi
         if [[ "$name" == "valid virtio 60 GiB dry-run" ||
             "$name" == "valid virtio-scsi QEMU dry-run" ]]; then
             if [[ "$output" != *"Btrfs subvolumes:"* || "$output" != *"NO LUKS"* ||
@@ -114,6 +122,57 @@ assert_wrong_confirmation() {
         ((PASS_COUNT += 1))
     else
         printf 'FAIL: wrong confirmation phrase refused\n'
+        ((FAIL_COUNT += 1))
+    fi
+}
+
+make_bare_metal_fixture() {
+    local fixture="$1"
+    make_fixture "$fixture"
+    set_field "$fixture" 2 3 "ST1000DM010-2EP102"
+    set_field "$fixture" 2 4 "Z9AV60XG"
+    set_field "$fixture" 2 5 "sata"
+    set_field "$fixture" 2 6 "ATA"
+    set_field "$fixture" 2 7 "1000204886016"
+}
+
+assert_wrong_bare_metal_confirmation() {
+    local output
+    local status
+    set +e
+    output="$(bash -c '
+        source "$1"
+        BARE_METAL=true
+        CANONICAL_TARGET=/dev/sda
+        confirm_install
+    ' _ "$INSTALLER" <<< 'INSTALL-ARACHNOS-BARE-METAL:WRONGSERIAL' 2>&1)"
+    status=$?
+    set -e
+    if [[ "$status" -ne 0 && "$output" == *"confirmation did not match"* ]]; then
+        printf 'PASS: wrong bare-metal confirmation phrase refused\n'
+        ((PASS_COUNT += 1))
+    else
+        printf 'FAIL: wrong bare-metal confirmation phrase refused\n'
+        ((FAIL_COUNT += 1))
+    fi
+}
+
+assert_bare_metal_hard_lock() {
+    local output
+    local status
+    set +e
+    output="$(bash -c '
+        source "$1"
+        refuse_bare_metal_install
+    ' _ "$INSTALLER" 2>&1)"
+    status=$?
+    set -e
+    if [[ "$status" -ne 0 && "$output" == *"hard-locked"* &&
+        "$output" == *"Z9AV60XG"* ]]; then
+        printf 'PASS: bare-metal hard lock refuses real install\n'
+        ((PASS_COUNT += 1))
+    else
+        printf 'FAIL: bare-metal hard lock refuses real install\n'
         ((FAIL_COUNT += 1))
     fi
 }
@@ -222,6 +281,47 @@ CPUINFO
 run_case "missing CPU flags refused" 1 "$cpu_fixture" --target /dev/vmtest --dry-run
 
 run_case "fixture without dry-run refused" 1 "$valid_fixture" --target /dev/vmtest
+
+# --- Bare-metal guard-prep (serial-locked, hard-locked install) ---
+bare_fixture="$TEMP_DIR/bare-metal-valid"
+make_bare_metal_fixture "$bare_fixture"
+run_case "valid bare-metal serial-locked dry-run" 0 "$bare_fixture" --target /dev/vmtest --bare-metal --dry-run
+
+bare_wrong_serial="$TEMP_DIR/bare-metal-wrong-serial"
+make_bare_metal_fixture "$bare_wrong_serial"
+set_field "$bare_wrong_serial" 2 4 "Z9AV60XH"
+run_case "bare-metal wrong serial refused" 1 "$bare_wrong_serial" --target /dev/vmtest --bare-metal --dry-run
+
+bare_wrong_model="$TEMP_DIR/bare-metal-wrong-model"
+make_bare_metal_fixture "$bare_wrong_model"
+set_field "$bare_wrong_model" 2 3 "ST1000DM010-2EP999"
+run_case "bare-metal wrong model refused" 1 "$bare_wrong_model" --target /dev/vmtest --bare-metal --dry-run
+
+bare_nvme_tran="$TEMP_DIR/bare-metal-nvme-tran"
+make_bare_metal_fixture "$bare_nvme_tran"
+set_field "$bare_nvme_tran" 2 5 "nvme"
+run_case "bare-metal nvme transport refused" 1 "$bare_nvme_tran" --target /dev/vmtest --bare-metal --dry-run
+
+run_case "bare-metal nvme device path refused" 1 "$bare_fixture" --target /dev/nvme0n1 --bare-metal --dry-run
+run_case "bare-metal nvme1 device path refused" 1 "$bare_fixture" --target /dev/nvme1n1 --bare-metal --dry-run
+
+bare_small="$TEMP_DIR/bare-metal-small"
+make_bare_metal_fixture "$bare_small"
+set_field "$bare_small" 2 7 "64424509440"
+run_case "bare-metal 60 GiB size refused" 1 "$bare_small" --target /dev/vmtest --bare-metal --dry-run
+
+bare_mounted="$TEMP_DIR/bare-metal-mounted"
+make_bare_metal_fixture "$bare_mounted"
+set_field "$bare_mounted" 3 10 "/run/media/michaelh/Cold Storage"
+run_case "bare-metal mounted Cold Storage refused" 1 "$bare_mounted" --target /dev/vmtest --bare-metal --dry-run
+
+run_case "vm disk in bare-metal mode refused" 1 "$valid_fixture" --target /dev/vmtest --bare-metal --dry-run
+run_case "bare-metal disk in vm mode refused" 1 "$bare_fixture" --target /dev/vmtest --dry-run
+run_case "duplicate bare-metal flag refused" 1 "$bare_fixture" --target /dev/vmtest --bare-metal --bare-metal --dry-run
+run_case "bare-metal fixture without dry-run refused" 1 "$bare_fixture" --target /dev/vmtest --bare-metal
+
+assert_wrong_bare_metal_confirmation
+assert_bare_metal_hard_lock
 
 printf '\nResults: %s passed, %s failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 ((FAIL_COUNT == 0))

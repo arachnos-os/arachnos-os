@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# VM-ONLY. Bare metal requires Michael's separate explicit yes; it has NOT
-# been given. Riley OS/CachyOS is untouched. This is mutable Arch+CachyOS,
+# VM-ONLY install. Bare metal requires Michael's separate explicit yes; it
+# has NOT been given. The --bare-metal guard mode below is prep only: its
+# guards and dry-run plan exist and are tested, but a non-dry-run bare-metal
+# invocation is hard-locked and refuses before any write. Removing that lock
+# is a future reviewed change, only after Michael's explicit yes naming
+# serial Z9AV60XG. Riley OS/CachyOS is untouched. This is mutable Arch+CachyOS,
 # never bootc. Zero secrets; no deck art. Do not alter the restore-symlinks
 # 23 invariant.
 # Reinstall means wipe the qcow2 host-side. Second-run idempotency belongs to
@@ -16,16 +20,26 @@ set -euo pipefail
 CREATED_MOUNTS=()
 CANONICAL_TARGET=""
 DRY_RUN=false
+BARE_METAL=false
 TARGET=""
+TARGET_SIZE_BYTES=""
+# Bare-metal target lock: exactly one physical disk is ever eligible.
+# Device letters shuffle between boots; model+serial do not.
+BARE_METAL_MODEL="ST1000DM010-2EP102"
+BARE_METAL_SERIAL="Z9AV60XG"
 FIXTURE_MODE=false
 
 usage() {
     cat <<'USAGE'
-Usage: install-arachnos.sh --target /dev/DEV [--dry-run] [--help]
+Usage: install-arachnos.sh --target /dev/DEV [--dry-run] [--bare-metal] [--help]
 
---target  Required whole-disk device. There is no default disk.
---dry-run Run all guards and print the plan without writing anything.
---help    Show this help.
+--target     Required whole-disk device. There is no default disk.
+--dry-run    Run all guards and print the plan without writing anything.
+--bare-metal Guard-prep mode for the one serial-locked physical disk
+             (ST1000DM010-2EP102 / Z9AV60XG). Dry-run only in effect:
+             a real bare-metal install is hard-locked pending Michael's
+             separate explicit yes and refuses before any write.
+--help       Show this help.
 USAGE
 }
 
@@ -80,6 +94,7 @@ cleanup_created_mounts() {
 parse_args() {
     local target_seen=false
     local help_seen=false
+    local bare_metal_seen=false
 
     while (($# > 0)); do
         case "$1" in
@@ -94,6 +109,15 @@ parse_args() {
                 ;;
             --dry-run)
                 DRY_RUN=true
+                shift
+                ;;
+            --bare-metal)
+                if [[ "$bare_metal_seen" == true ]]; then
+                    die "--bare-metal must be provided at most once"
+                    return 1
+                fi
+                BARE_METAL=true
+                bare_metal_seen=true
                 shift
                 ;;
             --help)
@@ -241,6 +265,13 @@ guard_target_path() {
         die "target did not resolve to a canonical /dev path"
         return 1
     fi
+    # Bare-metal mode refuses every NVMe device by path before any other
+    # identity check: the CachyOS/Riley OS drive and the Crucial storage
+    # drive are both NVMe and are never eligible targets.
+    if [[ "$BARE_METAL" == true && "$CANONICAL_TARGET" == /dev/nvme* ]]; then
+        die "bare-metal mode refuses NVMe targets outright: $CANONICAL_TARGET"
+        return 1
+    fi
 }
 
 guard_disk_identity() {
@@ -255,6 +286,13 @@ guard_disk_identity() {
     local read_only
     local minimum_bytes=$((20 * 1024 * 1024 * 1024))
     local maximum_bytes=$((120 * 1024 * 1024 * 1024))
+    if [[ "$BARE_METAL" == true ]]; then
+        # 1 TB Seagate reports 1000204886016 bytes (931.5 GiB). The window
+        # tolerates reporting variance while excluding every other disk
+        # class in the tower; serial below is the primary lock.
+        minimum_bytes=$((900 * 1024 * 1024 * 1024))
+        maximum_bytes=$((1000 * 1024 * 1024 * 1024))
+    fi
 
     name="$(lsblk_value NAME "$CANONICAL_TARGET")" || {
         die "unable to read target name from lsblk"
@@ -285,7 +323,9 @@ guard_disk_identity() {
         die "unable to read target serial from lsblk"
         return 1
     }
-    : "$serial" # Virtio-blk may legitimately expose no serial.
+    if [[ "$BARE_METAL" != true ]]; then
+        : "$serial" # Virtio-blk may legitimately expose no serial.
+    fi
     model="$(lsblk_value MODEL "$CANONICAL_TARGET")" || {
         die "unable to read target model from lsblk"
         return 1
@@ -294,7 +334,27 @@ guard_disk_identity() {
     # QEMU vendor/model strings, while virtio-scsi is exposed as scsi.
     # Requiring one pure AND condition would reject virtio-blk; accepting
     # model-only matches would incorrectly admit physical SATA/NVMe/USB disks.
-    if [[ "$transport" == virtio ]]; then
+    if [[ "$BARE_METAL" == true ]]; then
+        # Serial-locked physical disk: transport, model and serial must ALL
+        # match exactly (case-sensitive). Any mismatch refuses, including a
+        # same-model disk with a different serial.
+        if [[ "$transport" == nvme ]]; then
+            die "bare-metal mode refuses NVMe transport outright"
+            return 1
+        fi
+        if [[ "$transport" != sata ]]; then
+            die "bare-metal target must be SATA (TRAN=$transport)"
+            return 1
+        fi
+        if [[ "$model" != "$BARE_METAL_MODEL" ]]; then
+            die "bare-metal model mismatch (MODEL=$model, required $BARE_METAL_MODEL)"
+            return 1
+        fi
+        if [[ "$serial" != "$BARE_METAL_SERIAL" ]]; then
+            die "bare-metal serial mismatch (SERIAL=$serial, required $BARE_METAL_SERIAL)"
+            return 1
+        fi
+    elif [[ "$transport" == virtio ]]; then
         :
     elif [[ "$transport" == scsi && "${vendor^^}" == QEMU && "${model^^}" == *QEMU* ]]; then
         :
@@ -309,9 +369,10 @@ guard_disk_identity() {
     }
     if [[ ! "$size_bytes" =~ ^[0-9]+$ ]] ||
         ((size_bytes < minimum_bytes || size_bytes > maximum_bytes)); then
-        die "target size must be between 20 and 120 GiB inclusive"
+        die "target size $size_bytes outside permitted range $minimum_bytes-$maximum_bytes bytes"
         return 1
     fi
+    TARGET_SIZE_BYTES="$size_bytes"
 
     removable="$(lsblk_value RM "$CANONICAL_TARGET")" || {
         die "unable to read target removable flag from lsblk"
@@ -551,6 +612,35 @@ run_all_guards() {
 }
 
 print_plan() {
+    if [[ "$BARE_METAL" == true ]]; then
+        cat <<PLAN
+Arachnos BARE-METAL guard-prep plan (no writes in --dry-run; real install
+is hard-locked pending Michael's separate explicit yes):
+  Target disk: $CANONICAL_TARGET ($BARE_METAL_MODEL, serial $BARE_METAL_SERIAL,
+               $TARGET_SIZE_BYTES bytes, SATA). No other disk is eligible;
+               every NVMe device is refused outright, so the CachyOS/Riley
+               OS drive and the Crucial storage drive cannot be selected.
+  Disk layout: GPT; 1 GiB EFI System Partition on THIS disk; Btrfs root on
+               remaining space (~930 GiB). Btrfs subvolumes: @, @home,
+               @var_log, @var_cache, @.snapshots.
+  Boot: systemd-boot entry on this disk's own ESP, selected via the BIOS
+        boot menu. CachyOS/Riley OS boot entries are never edited.
+        Secure Boot must be verified disabled before first boot (Arachnos
+        boot chain is unsigned); checked 2026-12-28: disabled (setup).
+  Packages: mutable Arch + CachyOS base/system, Btrfs + Snapper, systemd-boot,
+            networking, SSH, zram, and Steam support; no bootc.
+  Strip list: live autologin, lock-screen, faillock, locale, and ISO overrides.
+  User setup: prompt for an operator account and configure it in chroot.
+  SSH firstboot: first-boot SSH setup; no credentials or secrets embedded.
+  Snapper: configure root snapshots and their scheduled cleanup.
+  zram: size = min(installed RAM / 2, 16384 MiB).
+  Encryption: NO LUKS.
+  Steam is installed-only and requires manual login by Michael.
+  Preconditions at install sitting: Cold Storage unmounted (mounted target
+  is refused), verified backup on the Crucial present, Michael present.
+PLAN
+        return 0
+    fi
     cat <<'PLAN'
 Arachnos VM installer plan (no writes in --dry-run):
   Disk layout: GPT; 1 GiB EFI System Partition; Btrfs root on remaining space.
@@ -570,7 +660,13 @@ PLAN
 }
 
 confirm_install() {
-    local phrase="INSTALL-ARACHNOS-VM:$CANONICAL_TARGET"
+    local phrase
+    if [[ "$BARE_METAL" == true ]]; then
+        # Phrase names the serial, not the device letter: letters shuffle.
+        phrase="INSTALL-ARACHNOS-BARE-METAL:$BARE_METAL_SERIAL"
+    else
+        phrase="INSTALL-ARACHNOS-VM:$CANONICAL_TARGET"
+    fi
     local response
 
     printf 'Type exactly %s to continue: ' "$phrase" >&2
@@ -582,6 +678,11 @@ confirm_install() {
         die "confirmation did not match"
         return 1
     fi
+}
+
+refuse_bare_metal_install() {
+    die "bare-metal install is hard-locked: guard-prep build only. Michael's separate explicit yes naming serial $BARE_METAL_SERIAL has not been given; no writes were made."
+    return 1
 }
 
 run_or_die() {
@@ -1512,6 +1613,12 @@ main() {
     if [[ "$DRY_RUN" == true ]]; then
         print_plan
         return 0
+    fi
+    if [[ "$BARE_METAL" == true ]]; then
+        # Hard lock: guards above may pass on the real disk, but this build
+        # can never proceed to confirm_install/perform_install bare-metal.
+        refuse_bare_metal_install
+        return 1
     fi
     if ((EUID != 0)); then
         die "real installation requires root"

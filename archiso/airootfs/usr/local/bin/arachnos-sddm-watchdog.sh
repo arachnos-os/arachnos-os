@@ -54,7 +54,7 @@ if ! systemctl is-active --quiet sddm.service; then
     exit 0
 fi
 
-if pgrep -x 'sddm-greeter(-qt)?' >/dev/null 2>&1; then
+if pgrep -f -o '^(/usr/bin/)?sddm-greeter(-qt6?)?( |$)' >/dev/null 2>&1; then
     reset_window
     exit 0
 fi

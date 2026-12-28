@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# These profile variables are consumed externally by mkarchiso.
+# shellcheck disable=SC2034
 iso_name="arachnos-relentless"
 iso_label="ARACHNOS_$(date +%Y%m)"
 iso_publisher="Arachnos OS"

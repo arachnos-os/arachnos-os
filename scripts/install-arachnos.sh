@@ -747,11 +747,38 @@ OS_RELEASE
 }
 
 write_mkinitcpio_config() {
+    local live_theme=/usr/share/plymouth/themes/arachnos
+    local image
+    [[ -s "$live_theme/arachnos.plymouth" &&
+        -s "$live_theme/arachnos.script" &&
+        -s "$live_theme/emblem.png" ]] || {
+        die "Arachnos Plymouth theme is missing from the live ISO"
+        return 1
+    }
+    if ! {
+        [[ -s /etc/plymouth/plymouthd.conf ]] &&
+            grep -Eq '^[[:space:]]*Theme=arachnos[[:space:]]*$' \
+                /etc/plymouth/plymouthd.conf
+    }; then
+        die "Arachnos Plymouth daemon configuration is missing from the live ISO"
+        return 1
+    fi
+    mkdir -p /mnt/usr/share/plymouth/themes /mnt/etc/plymouth
+    cp -a -- "$live_theme" /mnt/usr/share/plymouth/themes/arachnos
+    install -m 0644 /etc/plymouth/plymouthd.conf /mnt/etc/plymouth/plymouthd.conf
+
     mkdir -p /mnt/etc/mkinitcpio.conf.d /mnt/etc/mkinitcpio.d
     rm -f /mnt/etc/mkinitcpio.conf.d/archiso.conf
     cat > /mnt/etc/mkinitcpio.conf.d/zz-arachnos.conf <<'MKINITCPIO'
-HOOKS=(base udev autodetect microcode modconf kms keyboard keymap consolefont block filesystems fsck)
+HOOKS=(base systemd plymouth autodetect microcode modconf kms keyboard sd-vconsole block filesystems fsck)
 MKINITCPIO
+    sed -i -E \
+        's/^HOOKS=.*/HOOKS=(base systemd plymouth autodetect microcode modconf kms keyboard sd-vconsole block filesystems fsck)/' \
+        /mnt/etc/mkinitcpio.conf
+    if ! grep -Eq '^HOOKS=.*\bplymouth\b' /mnt/etc/mkinitcpio.conf; then
+        die "Plymouth hook is missing from the target mkinitcpio main configuration"
+        return 1
+    fi
     cat > /mnt/etc/mkinitcpio.d/linux-cachyos.preset <<'PRESET'
 ALL_config="/etc/mkinitcpio.conf"
 ALL_kver="/boot/vmlinuz-linux-cachyos"
@@ -767,7 +794,6 @@ PRESET
         return 1
     fi
 
-    # Plymouth theme and visuals are Stage 2.3; quiet splash alone is not proof.
     arch-chroot /mnt mkinitcpio -P
     [[ -s /mnt/boot/initramfs-linux-cachyos.img ]] || {
         die "default linux-cachyos initramfs was not generated"
@@ -777,6 +803,15 @@ PRESET
         die "fallback linux-cachyos initramfs was not generated"
         return 1
     }
+    for image in \
+        /boot/initramfs-linux-cachyos.img \
+        /boot/initramfs-linux-cachyos-fallback.img; do
+        if ! arch-chroot /mnt lsinitcpio -l "$image" |
+            grep -Fq 'usr/share/plymouth/themes/arachnos/arachnos.script'; then
+            die "Arachnos Plymouth theme script is missing from $image"
+            return 1
+        fi
+    done
 }
 
 install_systemd_boot() {
@@ -1126,7 +1161,7 @@ if ! systemctl is-active --quiet sddm.service; then
     exit 0
 fi
 
-if pgrep -x sddm-greeter >/dev/null 2>&1; then
+if pgrep -f '^(/usr/bin/)?sddm-greeter(-qt6?)?( |$)' >/dev/null 2>&1; then
     reset_window
     exit 0
 fi
@@ -1378,6 +1413,7 @@ perform_install() {
         iputils
         curl
         wget
+        inetutils
         zram-generator
         cpupower
         plasma-desktop
@@ -1441,6 +1477,10 @@ perform_install() {
     # Steam is installed on disk only; its account login is always manual.
     pacstrap -C /etc/pacman.conf /mnt "${packages[@]}"
     assert_nvidia_absent
+    if [[ -f /usr/local/bin/arachnos-gpu-plan.sh ]]; then
+        install -D -m 0755 /usr/local/bin/arachnos-gpu-plan.sh \
+            /mnt/usr/local/bin/arachnos-gpu-plan.sh
+    fi
 
     configure_target_base
     generate_and_verify_fstab

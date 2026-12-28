@@ -85,8 +85,52 @@ check_pacman_updates() {
 }
 
 check_no_nvidia_utils() {
-    pacman -Q nvidia-utils >/dev/null 2>&1
-    [[ "$?" -ne 0 ]]
+    if pacman -Q nvidia-utils >/dev/null 2>&1; then
+        return 1
+    fi
+    return 0
+}
+
+check_plymouth() {
+    local primary=/boot/loader/entries/arachnos-relentless.conf
+    local fallback=/boot/loader/entries/arachnos-relentless-fallback.conf
+    local image
+    grep -Eq '^HOOKS=.*\bplymouth\b' /etc/mkinitcpio.conf || return 1
+    grep -Eq '^[[:space:]]*Theme=arachnos[[:space:]]*$' \
+        /etc/plymouth/plymouthd.conf || return 1
+    [[ -s /usr/share/plymouth/themes/arachnos/arachnos.plymouth &&
+        -s /usr/share/plymouth/themes/arachnos/arachnos.script &&
+        -s /usr/share/plymouth/themes/arachnos/emblem.png ]] || return 1
+    command -v lsinitcpio >/dev/null 2>&1 || return 1
+    for image in \
+        /boot/initramfs-linux-cachyos.img \
+        /boot/initramfs-linux-cachyos-fallback.img; do
+        lsinitcpio -l "$image" |
+            grep -Fq 'usr/share/plymouth/themes/arachnos/arachnos.script' ||
+            return 1
+    done
+    [[ -s "$primary" && -s "$fallback" ]] || return 1
+    grep -Eq '^[[:space:]]*options[[:space:]].*([[:space:]]|^)splash([[:space:]]|$)' \
+        "$primary" || return 1
+    ! grep -Eq '^[[:space:]]*options[[:space:]].*([[:space:]]|^)splash([[:space:]]|$)' \
+        "$fallback"
+}
+
+check_hostname() {
+    command -v hostname >/dev/null 2>&1 || return 1
+    [[ "$(hostname)" == arachnos ]]
+}
+
+check_gpu_plan() {
+    local output
+    local status
+    output="$(/usr/local/bin/arachnos-gpu-plan.sh 2>&1)"
+    status=$?
+    [[ "$status" -eq 0 && "$output" == *mesa* &&
+        ( "$output" == *virtio* || "$output" == *VM* ) ]] || return 1
+    /usr/local/bin/arachnos-gpu-plan.sh --apply >/dev/null 2>&1
+    status=$?
+    [[ "$status" -ne 0 ]]
 }
 
 check_repo_order() {
@@ -267,10 +311,10 @@ check_greeter_recovery() {
     printf 'WARNING: VM-ONLY fault test: terminating the SDDM greeter.\n' >&2
     [[ "$EUID" -eq 0 ]] || return 1
     systemd-detect-virt --vm >/dev/null 2>&1 || return 1
-    pid="$(pgrep -x -o 'sddm-greeter(-qt)?')" || return 1
+    pid="$(pgrep -f -o '^(/usr/bin/)?sddm-greeter(-qt6?)?( |$)')" || return 1
     kill "$pid" || return 1
     while ((elapsed < 60)); do
-        current_pid="$(pgrep -x -o 'sddm-greeter(-qt)?' 2>/dev/null || true)"
+        current_pid="$(pgrep -f -o '^(/usr/bin/)?sddm-greeter(-qt6?)?( |$)' 2>/dev/null || true)"
         if [[ -n "$current_pid" && "$current_pid" != "$pid" ]]; then
             break
         fi
@@ -291,6 +335,9 @@ else
     check "operator login and sudo access" check_operator_access
     check "NetworkManager, direct resolv.conf and DNS" check_network
     check "pacman update check (checkupdates)" check_pacman_updates
+    check "Plymouth theme, initramfs contents and splash entries" check_plymouth
+    check "hostname command and arachnos hostname" check_hostname
+    check "VM GPU dry-run plan and apply refusal" check_gpu_plan
     check "nvidia-utils is absent" check_no_nvidia_utils
     check "pacman repository order" check_repo_order
     check "x86-64-v3 CPU flags" check_x86_64_v3

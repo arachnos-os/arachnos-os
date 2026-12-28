@@ -10,3 +10,4 @@ id_rsa*
 id_ed25519*
 secrets/
 archiso/airootfs/usr/local/bin/install-arachnos.sh
+archiso/airootfs/etc/pacman.conf

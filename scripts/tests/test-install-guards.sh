@@ -24,9 +24,12 @@ LSBLK
     cat > "$fixture/findmnt.tsv" <<'FINDMNT'
 SOURCE	TARGET	FSTYPE
 FINDMNT
+    cat > "$fixture/losetup.tsv" <<'LOSETUP'
+LOOP	BACK-FILE
+LOSETUP
     cat > "$fixture/cpuinfo" <<'CPUINFO'
 processor : 0
-flags : fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx lm ssse3 sse4_1 sse4_2 popcnt lahf_lm cmpxchg16b avx avx2 f16c fma bmi1 bmi2 lzcnt movbe xsave osxsave
+flags : fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx lm ssse3 sse4_1 sse4_2 popcnt lahf_lm cx16 avx avx2 f16c fma bmi1 bmi2 abm movbe xsave
 CPUINFO
     cat > "$fixture/pacman.conf" <<'PACMAN'
 [options]
@@ -164,6 +167,30 @@ live_fixture="$TEMP_DIR/live-boot"
 make_fixture "$live_fixture"
 printf '/dev/vmtest2\t/run/archiso/bootmnt\tiso9660\n' >> "$live_fixture/findmnt.tsv"
 run_case "live-boot backing device refused" 1 "$live_fixture" --target /dev/vmtest --dry-run
+
+loop_iso_fixture="$TEMP_DIR/loop-iso"
+make_fixture "$loop_iso_fixture"
+cat >> "$loop_iso_fixture/lsblk.tsv" <<'LSBLK'
+/dev/sr0	rom
+/dev/loop0	loop
+LSBLK
+cat >> "$loop_iso_fixture/findmnt.tsv" <<'FINDMNT'
+/dev/sr0	/run/archiso/bootmnt	iso9660
+/dev/loop0	/run/archiso/airootfs	squashfs
+FINDMNT
+printf '/dev/loop0\t/run/archiso/bootmnt/arch/x86_64/airootfs.sfs\n' \
+    >> "$loop_iso_fixture/losetup.tsv"
+run_case "loop-backed ISO dry-run proceeds" 0 "$loop_iso_fixture" --target /dev/vmtest --dry-run
+
+loop_target_fixture="$TEMP_DIR/loop-target"
+make_fixture "$loop_target_fixture"
+printf '/dev/loop0\t/run/archiso/airootfs\tsquashfs\n' >> "$loop_target_fixture/findmnt.tsv"
+printf '/dev/loop0\t/mnt/target-image.sfs\n' >> "$loop_target_fixture/losetup.tsv"
+printf '/dev/vmtest2\t/mnt\text4\n' >> "$loop_target_fixture/findmnt.tsv"
+cat >> "$loop_target_fixture/lsblk.tsv" <<'LSBLK'
+/dev/loop0	loop
+LSBLK
+run_case "loop-backed target disk refused" 1 "$loop_target_fixture" --target /dev/vmtest --dry-run
 
 run_case "missing target refused" 1 "$valid_fixture" --dry-run
 run_case "partition target refused" 1 "$valid_fixture" --target /dev/vmtest1 --dry-run

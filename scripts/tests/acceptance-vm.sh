@@ -111,8 +111,8 @@ check_x86_64_v3() {
     local flags
     local flag
     local required_flags=(
-        avx avx2 bmi1 bmi2 f16c fma lzcnt movbe osxsave xsave popcnt
-        sse4_1 sse4_2 ssse3 cmpxchg16b lahf_lm
+        avx avx2 bmi1 bmi2 f16c fma movbe xsave popcnt
+        sse4_1 sse4_2 ssse3 lahf_lm
     )
     flags_line="$(grep -m 1 -E '^[[:space:]]*flags[[:space:]]*:' /proc/cpuinfo)" ||
         return 1
@@ -120,6 +120,14 @@ check_x86_64_v3() {
     for flag in "${required_flags[@]}"; do
         [[ "$flags" == *" $flag "* ]] || return 1
     done
+    if [[ "$flags" != *" lzcnt "* && "$flags" != *" abm "* ]]; then
+        printf 'missing required x86-64-v3 flag group: lzcnt/abm\n' >&2
+        return 1
+    fi
+    if [[ "$flags" != *" cmpxchg16b "* && "$flags" != *" cx16 "* ]]; then
+        printf 'missing required x86-64-v3 flag group: cmpxchg16b/cx16\n' >&2
+        return 1
+    fi
 }
 
 check_fstab() {
@@ -136,7 +144,7 @@ check_fstab() {
     local subvol
 
     [[ -s "$fstab" ]] || return 1
-    ! grep -Eiq '^[[:space:]]*[^#].*(archiso|live)' "$fstab" || return 1
+    ! grep -Eiq '^[[:space:]]*[^#].*(archiso|cowspace|livecd)' "$fstab" || return 1
     awk '
         /^[[:space:]]*#/ || NF == 0 { next }
         $1 !~ /^UUID=[[:xdigit:]-]+$/ { bad = 1 }
@@ -148,8 +156,7 @@ check_fstab() {
         awk -v mountpoint="$mountpoint" -v subvol="$subvol" '
             /^[[:space:]]*#/ || NF == 0 { next }
             $2 == mountpoint && $3 == "btrfs" &&
-                $4 ~ ("(^|,)subvol=/?"
-                    substr(subvol, 8) "($|,)") { found++ }
+                $4 ~ ("(^|,)subvol=/?" substr(subvol, 8) "($|,)") { found++ }
             END { exit found == 1 ? 0 : 1 }
         ' "$fstab" || return 1
     done
@@ -260,10 +267,10 @@ check_greeter_recovery() {
     printf 'WARNING: VM-ONLY fault test: terminating the SDDM greeter.\n' >&2
     [[ "$EUID" -eq 0 ]] || return 1
     systemd-detect-virt --vm >/dev/null 2>&1 || return 1
-    pid="$(pgrep -x -o sddm-greeter)" || return 1
+    pid="$(pgrep -x -o 'sddm-greeter(-qt)?')" || return 1
     kill "$pid" || return 1
     while ((elapsed < 60)); do
-        current_pid="$(pgrep -x -o sddm-greeter 2>/dev/null || true)"
+        current_pid="$(pgrep -x -o 'sddm-greeter(-qt)?' 2>/dev/null || true)"
         if [[ -n "$current_pid" && "$current_pid" != "$pid" ]]; then
             break
         fi

@@ -4,6 +4,7 @@ Description=Check SDDM health for Arachnos
 [Timer]
 OnBootSec=25s
 OnUnitActiveSec=10s
+AccuracySec=1s
 Unit=arachnos-sddm-watchdog.service
 
 [Install]

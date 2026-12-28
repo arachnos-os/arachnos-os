@@ -17,6 +17,7 @@ file_permissions=(
   ["/etc/sudoers.d/10-arachnos-wheel"]="0:0:440"
   ["/etc/ssh/sshd_config.d/10-arachnos.conf"]="0:0:644"
   ["/usr/local/bin/arachnos-firstboot-setup.sh"]="0:0:755"
+  ["/usr/local/bin/arachnos-pacman-init.sh"]="0:0:755"
   ["/usr/local/bin/install-arachnos.sh"]="0:0:755"
   ["/usr/local/bin/arachnos-sddm-watchdog.sh"]="0:0:755"
   ["/root"]="0:0:750"

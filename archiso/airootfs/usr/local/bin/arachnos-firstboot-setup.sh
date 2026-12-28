@@ -115,4 +115,4 @@ done
 
 echo "=== FIRSTBOOT SETUP COMPLETE ==="
 echo "1. Verify key-only SSH login from host: ssh -p 2222 $TARGET_USER@127.0.0.1"
-echo "2. NOTE: Autologin on tty2 is LIVE-VM-ONLY. Delete /etc/systemd/system/getty@tty2.service.d/autologin.conf before any install target."
+echo "2. Live-ISO overrides (including tty2 autologin) were stripped by the installer; console login uses your operator password."

@@ -9,7 +9,8 @@ set -euo pipefail
 # helper/first-boot scripts, not this destructive installer.
 #
 # ARACHNOS_TEST_FIXTURE_DIR is a loudly restricted test seam: with --dry-run
-# only, it supplies lsblk.tsv, findmnt.tsv, cpuinfo, and pacman.conf inputs.
+# only, it supplies lsblk.tsv, findmnt.tsv, losetup.tsv, cpuinfo, and
+# pacman.conf inputs.
 # It never substitutes commands and is rejected for real mode.
 
 CREATED_MOUNTS=()
@@ -134,7 +135,7 @@ configure_fixture_mode() {
             return 1
         fi
         local fixture_file
-        for fixture_file in lsblk.tsv findmnt.tsv cpuinfo pacman.conf; do
+        for fixture_file in lsblk.tsv findmnt.tsv losetup.tsv cpuinfo pacman.conf; do
             if [[ ! -f "$ARACHNOS_TEST_FIXTURE_DIR/$fixture_file" ]]; then
                 die "test fixture is missing $fixture_file"
                 return 1
@@ -194,6 +195,18 @@ findmnt_rows() {
             "$ARACHNOS_TEST_FIXTURE_DIR/findmnt.tsv"
     else
         findmnt --raw --noheadings --output SOURCE,TARGET,FSTYPE
+    fi
+}
+
+losetup_backing_file() {
+    local device="$1"
+    if [[ "$FIXTURE_MODE" == true ]]; then
+        awk -F '\t' -v wanted="$device" '
+            NR > 1 && $1 == wanted { print $2; found = 1; exit }
+            END { if (!found) exit 1 }
+        ' "$ARACHNOS_TEST_FIXTURE_DIR/losetup.tsv"
+    else
+        losetup -n -O BACK-FILE "$device"
     fi
 }
 
@@ -373,9 +386,18 @@ guard_target_partitions() {
 
 resolve_source_disk() {
     local source="$1"
+    local depth="${2:-0}"
     local source_path
     local source_type
     local parent_name
+    local backing_file
+    local mount_rows
+    local candidate_source
+    local candidate_target
+    local mount_source=""
+    local longest_mount=0
+
+    ((depth < 16)) || return 1
 
     source="${source%%\[*}"
     if [[ ! "$source" =~ ^/dev/ ]]; then
@@ -395,6 +417,32 @@ resolve_source_disk() {
         fi
     elif [[ "$source_type" == disk ]]; then
         printf '%s\n' "$source_path"
+    elif [[ "$source_type" == loop ]]; then
+        backing_file="$(losetup_backing_file "$source_path")" || return 1
+        backing_file="${backing_file#"${backing_file%%[![:space:]]*}"}"
+        backing_file="${backing_file%"${backing_file##*[![:space:]]}"}"
+        [[ -n "$backing_file" ]] || return 1
+        if [[ "$backing_file" == /dev/* ]]; then
+            resolve_source_disk "$backing_file" "$((depth + 1))"
+            return $?
+        fi
+
+        mount_rows="$(findmnt_rows)" || return 1
+        while IFS=$'\t ' read -r candidate_source candidate_target _; do
+            [[ -n "$candidate_source" && -n "$candidate_target" ]] || continue
+            if [[ "$candidate_target" == / ]]; then
+                [[ "$backing_file" == /* ]] || continue
+            elif [[ "$backing_file" != "$candidate_target" &&
+                "$backing_file" != "$candidate_target"/* ]]; then
+                continue
+            fi
+            if ((${#candidate_target} > longest_mount)); then
+                longest_mount=${#candidate_target}
+                mount_source="$candidate_source"
+            fi
+        done <<< "$mount_rows"
+        [[ -n "$mount_source" ]] || return 1
+        resolve_source_disk "$mount_source" "$((depth + 1))"
     else
         return 1
     fi
@@ -439,8 +487,8 @@ guard_cpu_features() {
     local flags
     local required_flag
     local -a required_flags=(
-        avx avx2 bmi1 bmi2 f16c fma lzcnt movbe osxsave xsave popcnt
-        sse4_1 sse4_2 ssse3 cmpxchg16b lahf_lm
+        avx avx2 bmi1 bmi2 f16c fma movbe xsave popcnt
+        sse4_1 sse4_2 ssse3 lahf_lm
     )
 
     cpuinfo="$(cpuinfo_path)"
@@ -456,6 +504,14 @@ guard_cpu_features() {
             return 1
         fi
     done
+    if [[ " $flags " != *" lzcnt "* && " $flags " != *" abm "* ]]; then
+        die "live CPU is missing required x86-64-v3 flag group: lzcnt/abm"
+        return 1
+    fi
+    if [[ " $flags " != *" cmpxchg16b "* && " $flags " != *" cx16 "* ]]; then
+        die "live CPU is missing required x86-64-v3 flag group: cmpxchg16b/cx16"
+        return 1
+    fi
 }
 
 guard_repo_order() {
@@ -650,7 +706,8 @@ configure_target_base() {
     cp -- /etc/pacman.conf /mnt/etc/pacman.conf
     verify_target_repo_order /mnt/etc/pacman.conf
 
-    printf 'arachnos\n' > /mnt/etc/hostname
+    run_or_die "writing target hostname" \
+        install -m 0644 /dev/stdin /mnt/etc/hostname <<< 'arachnos'
     ln -sfn /usr/share/zoneinfo/America/Toronto /mnt/etc/localtime
     printf 'LANG=en_CA.UTF-8\n' > /mnt/etc/locale.conf
     printf 'KEYMAP=us\n' > /mnt/etc/vconsole.conf
@@ -805,7 +862,7 @@ verify_fstab() {
     }
     if awk '
         /^[[:space:]]*#/ || NF == 0 { next }
-        /archiso|live/i { found = 1 }
+        tolower($0) ~ /(archiso|cowspace|livecd)/ { found = 1 }
         END { exit !found }
     ' "$fstab"; then
         die "target fstab contains an archiso/live entry"
@@ -830,8 +887,7 @@ verify_fstab() {
             if ! awk -v wanted="$required_path" -v subvolume="$expected_option" '
                 /^[[:space:]]*#/ || NF == 0 { next }
                 $2 == wanted &&
-                    $4 ~ ("(^|,)subvol=/?"
-                        subvolume "($|,)") &&
+                    $4 ~ ("(^|,)subvol=/?" subvolume "($|,)") &&
                     $4 ~ /(^|,)noatime(,|$)/ &&
                     $4 ~ /(^|,)compress=zstd:1(,|$)/ { found++ }
                 END { exit found == 1 ? 0 : 1 }
@@ -1164,6 +1220,7 @@ DROPIN
 
 create_operator() {
     local username
+    local snapper_config=/mnt/etc/snapper/configs/root
 
     while true; do
         printf 'Operator username: ' >&2
@@ -1189,6 +1246,14 @@ create_operator() {
     run_or_die "creating operator account $username" \
         arch-chroot /mnt useradd -m -u 1000 -G wheel,video,render,audio,input \
         -s /bin/bash "$username"
+
+    if [[ ! -f "$snapper_config" ]]; then
+        die "Snapper root configuration is missing"
+        return 1
+    fi
+    run_or_die "configuring Snapper access for operator $username" \
+        sed -i -e "s/^ALLOW_USERS=.*/ALLOW_USERS=\"$username\"/" \
+        -e 's/^SYNC_ACL=.*/SYNC_ACL="yes"/' "$snapper_config"
 
     printf '%s\n' \
         'Set the operator password now. passwd prompts for confirmation; repeated failures may trigger faillock, so wait and retry at the console if locked.' \
@@ -1334,11 +1399,23 @@ perform_install() {
         tmux
         snapper
         pacman-contrib
+        fakeroot
         steam
     )
 
     if [[ ! -f /usr/local/bin/arachnos-firstboot-setup.sh ]]; then
         die "required firstboot script is missing; the installer ISO must ship it"
+        return 1
+    fi
+
+    if ! command -v systemctl >/dev/null 2>&1; then
+        die "systemctl is unavailable; cannot wait for pacman-init.service"
+        return 1
+    fi
+    run_or_die "starting pacman-init.service; inspect journalctl -u pacman-init.service" \
+        systemctl start pacman-init.service
+    if ! systemctl is-active --quiet pacman-init.service; then
+        die "pacman-init.service is not active; inspect journalctl -u pacman-init.service"
         return 1
     fi
 
@@ -1366,7 +1443,6 @@ perform_install() {
     assert_nvidia_absent
 
     configure_target_base
-    hostnamectl --root=/mnt set-hostname arachnos
     generate_and_verify_fstab
     write_mkinitcpio_config
     configure_snapper

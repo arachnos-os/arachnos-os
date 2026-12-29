@@ -328,6 +328,33 @@ check_greeter_recovery() {
     [[ "$count" =~ ^[0-9]+$ ]] && ((count <= 3))
 }
 
+check_os_release() {
+    grep -Eq '^ID=arachnos$' /etc/os-release &&
+        grep -Eq '^VERSION_ID="?2\.4"?$' /etc/os-release
+}
+
+check_arachnos_info() {
+    local output
+    [[ -x /usr/local/bin/arachnos-info.sh ]] || return 1
+    output="$(/usr/local/bin/arachnos-info.sh 2>&1)" || return 1
+    [[ "$output" == *Arachnos* ]]
+}
+
+check_power_trim_services() {
+    [[ "$(systemctl is-enabled cpupower.service 2>/dev/null)" == enabled ]] &&
+        [[ "$(systemctl is-enabled fstrim.timer 2>/dev/null)" == enabled ]]
+}
+
+check_sddm_theme() {
+    grep -Eq '^[[:space:]]*Current=breeze[[:space:]]*$' \
+        /etc/sddm.conf.d/10-arachnos-wayland.conf &&
+        grep -Eq "^governor='schedutil'" /etc/default/cpupower
+}
+
+check_zram_active() {
+    awk '$1 ~ /zram/ { found=1 } END { exit found ? 0 : 1 }' /proc/swaps
+}
+
 if [[ "$KILL_GREETER" == true ]]; then
     check "SDDM greeter returns within 60 seconds; restart count bounded" \
         check_greeter_recovery
@@ -350,6 +377,11 @@ else
     check "Snapper root configuration" check_snapper
     check "firstboot second run is idempotent" check_firstboot_idempotent
     check "installer CREATED_MOUNTS cleanup trap is present" check_installer_cleanup_note
+    check "os-release identifies Arachnos 2.4" check_os_release
+    check "arachnos-info runs read-only" check_arachnos_info
+    check "cpupower and fstrim are enabled" check_power_trim_services
+    check "zram swap is active" check_zram_active
+    check "SDDM breeze theme and schedutil governor config" check_sddm_theme
 fi
 
 printf '\nResults: %s passed, %s failed\n' "$PASS_COUNT" "$FAIL_COUNT"

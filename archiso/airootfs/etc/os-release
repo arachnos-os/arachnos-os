@@ -3,4 +3,6 @@ PRETTY_NAME="Arachnos OS (Relentless)"
 ID=arachnos
 ID_LIKE=arch
 BUILD_ID=rolling
+VERSION_ID="2.4"
+VARIANT="Relentless"
 HOME_URL="https://github.com/arachnos-os/arachnos-os"

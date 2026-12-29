@@ -21,6 +21,11 @@ gpu_plan_source="$(dirname "$0")/arachnos-gpu-plan.sh"
 gpu_plan_destination="$(dirname "$0")/../archiso/airootfs/usr/local/bin/arachnos-gpu-plan.sh"
 cp "$gpu_plan_source" "$gpu_plan_destination"
 chmod 0755 "$gpu_plan_destination"
+info_source="$(dirname "$0")/arachnos-info.sh"
+[ -f "$info_source" ] || { echo "FAIL missing info source: $info_source"; exit 1; }
+info_destination="$(dirname "$0")/../archiso/airootfs/usr/local/bin/arachnos-info.sh"
+cp "$info_source" "$info_destination"
+chmod 0755 "$info_destination"
 pacman_source="$(dirname "$0")/../archiso/pacman.conf"
 [ -f "$pacman_source" ] || { echo "FAIL missing pacman config: $pacman_source"; exit 1; }
 pacman_destination="$(dirname "$0")/../archiso/airootfs/etc/pacman.conf"

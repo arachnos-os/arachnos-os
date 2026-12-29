@@ -4,7 +4,7 @@
 iso_name="arachnos-relentless"
 iso_label="ARACHNOS_$(date +%Y%m)"
 iso_publisher="Arachnos OS"
-iso_application="Arachnos OS Phase 1 VM Alpha (Relentless)"
+iso_application="Arachnos OS Stage 2.4 VM Beta (Relentless)"
 iso_version="$(date +%Y.%m.%d)"
 install_dir="arch"
 buildmodes=('iso')
@@ -22,6 +22,8 @@ file_permissions=(
   ["/usr/local/bin/arachnos-pacman-init.sh"]="0:0:755"
   ["/usr/local/bin/install-arachnos.sh"]="0:0:755"
   ["/usr/local/bin/arachnos-sddm-watchdog.sh"]="0:0:755"
+  ["/usr/local/bin/arachnos-gpu-plan.sh"]="0:0:755"
+  ["/usr/local/bin/arachnos-info.sh"]="0:0:755"
   ["/root"]="0:0:750"
   ["/root/.automated_script.sh"]="0:0:755"
   ["/usr/local/bin/Installation_guide"]="0:0:755"

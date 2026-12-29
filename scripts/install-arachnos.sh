@@ -839,12 +839,24 @@ ZRAM
     fi
 
     cat > /mnt/etc/os-release <<'OS_RELEASE'
-NAME="Arachnos"
-PRETTY_NAME="Arachnos Relentless"
+NAME="Arachnos OS"
+PRETTY_NAME="Arachnos OS (Relentless)"
 ID=arachnos
 ID_LIKE=arch
+BUILD_ID=rolling
+VERSION_ID="2.4"
+VARIANT="Relentless"
 ANSI_COLOR="38;2;128;0;255"
+HOME_URL="https://github.com/arachnos-os/arachnos-os"
 OS_RELEASE
+
+    if [[ -f /etc/sddm.conf.d/10-arachnos-wayland.conf ]]; then
+        install -Dm644 /etc/sddm.conf.d/10-arachnos-wayland.conf \
+            /mnt/etc/sddm.conf.d/10-arachnos-wayland.conf
+    fi
+    if [[ -f /etc/default/cpupower ]]; then
+        install -Dm644 /etc/default/cpupower /mnt/etc/default/cpupower
+    fi
 }
 
 write_mkinitcpio_config() {
@@ -1416,10 +1428,11 @@ disable_sshd_and_enable_services() {
 
     run_or_die "disabling SSH until firstboot installs a key" \
         systemctl --root=/mnt disable sshd.service
-    run_or_die "enabling Snapper timers, the SDDM watchdog, SDDM, and NetworkManager" \
+    run_or_die "enabling Snapper timers, the SDDM watchdog, SDDM, NetworkManager, cpupower, and fstrim" \
         systemctl --root=/mnt enable arachnos-sddm-watchdog.timer \
         snapper-timeline.timer snapper-cleanup.timer \
-        sddm.service NetworkManager.service
+        sddm.service NetworkManager.service \
+        cpupower.service fstrim.timer
 
     if sshd_state="$(systemctl --root=/mnt is-enabled sshd.service 2>&1)"; then
         die "sshd unexpectedly remains enabled in the target"
@@ -1581,6 +1594,10 @@ perform_install() {
     if [[ -f /usr/local/bin/arachnos-gpu-plan.sh ]]; then
         install -D -m 0755 /usr/local/bin/arachnos-gpu-plan.sh \
             /mnt/usr/local/bin/arachnos-gpu-plan.sh
+    fi
+    if [[ -f /usr/local/bin/arachnos-info.sh ]]; then
+        install -D -m 0755 /usr/local/bin/arachnos-info.sh \
+            /mnt/usr/local/bin/arachnos-info.sh
     fi
 
     configure_target_base
